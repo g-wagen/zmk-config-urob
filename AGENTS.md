@@ -38,6 +38,11 @@ The old `nice_nano_v2` name belongs to ZMK v0.2 and earlier. The GitHub build na
     - `just list` shows valid targets
     - `just build cradio` builds both halves (any substring of board/shield matches)
     - `just build all` builds everything, including `settings_reset`
+    - builds are pristine by default (`west build -p always`), because CMake caches `-D` options
+      in `.build/` and a stale cache can silently keep old settings
+    - `just build keymap` is the fast path after a keymap-only change: an incremental rebuild of
+      both halves (skips `settings_reset`). Only use it on top of a pristine build; after changing
+      a `.conf`, `build.yaml` or `west.yml`, run `just build cradio` again
     - firmware lands in `firmware/` as `<shield>-<board>.uf2`, e.g. `cradio_left-nice_nano@2.0.0__zmk.uf2` (no trailing `-zmk` locally)
 
   If `just` or `west` are missing the environment isn't active: run commands through

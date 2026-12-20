@@ -24,7 +24,9 @@ _build_single $board $shield $snippet $artifact cmake_args *west_args:
     build_dir="{{ build / '$artifact' }}"
 
     echo "Building firmware for $artifact..."
-    west build -s zmk/app -d "$build_dir" -b $board {{ west_args }} ${snippet:+-S "$snippet"} -- \
+    # Pristine by default: CMake caches -D args, so a stale build dir can silently
+    # keep old settings (e.g. a disabled split central). Pass `-p auto` to opt out.
+    west build -p always -s zmk/app -d "$build_dir" -b $board {{ west_args }} ${snippet:+-S "$snippet"} -- \
         -DZMK_CONFIG="{{ config }}" ${shield:+-DSHIELD="$shield"} {{ cmake_args }}
 
     if [[ -f "$build_dir/zephyr/zmk.uf2" ]]; then
@@ -61,11 +63,20 @@ list:
 build expr *west_args:
     #!/usr/bin/env bash
     set -euo pipefail
-    targets=$(just build_matrix={{build_matrix}} _parse_targets {{ expr }})
+    # `just build keymap`: fast incremental rebuild of the keyboard halves after a
+    # keymap-only change (skips settings_reset, reuses the build dirs). Run a normal
+    # pristine `just build cradio` first, and again after changing .conf, build.yaml or west.yml.
+    if [[ "{{ expr }}" == keymap ]]; then
+        targets=$(just build_matrix={{build_matrix}} _parse_targets all | grep -v settings_reset || true)
+        incremental="-p auto"
+    else
+        targets=$(just build_matrix={{build_matrix}} _parse_targets {{ expr }})
+        incremental=""
+    fi
 
     [[ -z $targets ]] && echo "No matching targets found. Aborting..." >&2 && exit 1
     echo "$targets" | while IFS=, read -r board shield snippet artifact cmake_args; do
-        just _build_single "$board" "$shield" "$snippet" "$artifact" "$cmake_args" {{ west_args }}
+        just _build_single "$board" "$shield" "$snippet" "$artifact" "$cmake_args" {{ west_args }} $incremental
     done
 
 # flash firmware for targets matching <expr>
