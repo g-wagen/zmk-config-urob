@@ -1,0 +1,16 @@
+# The dongle is the split central: it talks to the host and receives both halves over BLE.
+# The halves are switched to peripherals in build.yaml (cmake-args).
+# Keyboard name, BT limits and the rest come from config/cradio.conf and config/cradio_dongle.conf.
+
+if SHIELD_CRADIO_DONGLE
+
+config ZMK_SPLIT
+    default y
+
+config ZMK_SPLIT_ROLE_CENTRAL
+    default y
+
+config ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS
+    default 2
+
+endif

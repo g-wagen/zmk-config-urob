@@ -6,18 +6,20 @@ humans. For background on the keymap ideas (homerow mods, combos, smart layers) 
 
 ## What this repo builds
 
-A single keyboard: a 34-key Ferris Sweep-style split (a "cradio") with one nice!nano per half.
+A single keyboard: a 34-key Ferris Sweep-style split (a "cradio") with one nice!nano per half,
+plus a USB dongle (a nice!nano v2 clone, also nRF52840) that talks to the host. This is the
+`myconfig-dongle` branch; `myconfig` is the same keymap without the dongle.
 
 | Piece         | Value                                                                   |
 |---------------|-------------------------------------------------------------------------|
 | Board         | `nice_nano@2.0.0//zmk` (see `build.yaml`)                               |
-| Shields       | `cradio_left`, `cradio_right`, both provided by upstream ZMK            |
+| Shields       | `cradio_left`, `cradio_right` (upstream ZMK); `cradio_dongle` (this repo)|
 | Keyboard name | `KeebMcKeebface` (`config/cradio.conf`)                                 |
-| Connection    | Bluetooth between the halves, Bluetooth or USB to the host              |
-| Roles         | Left half is the split central (talks to the host); right is peripheral |
+| Connection    | Both halves to the dongle over Bluetooth; dongle to host over USB or BT |
+| Roles         | Dongle is the split central; both halves are peripherals                |
 
-There is no dongle in this setup. Neither shield is defined in this repo, only configured: the
-hardware definitions come from ZMK, and everything under `config/` is the user config on top.
+The halves' shields come from ZMK and are only configured here. The dongle shield is defined in
+this repo under `config/boards/shields/cradio/` (see "Dongle" below).
 
 This config tracks ZMK `main` (Zephyr 4.1, hardware model v2). The board target must be
 `nice_nano@2.0.0//zmk`. A bare `nice_nano` still builds, but it selects Zephyr's stock board instead
@@ -51,11 +53,8 @@ The old `nice_nano_v2` name belongs to ZMK v0.2 and earlier. The GitHub build na
   to commit hashes on their `main` branches. The `West updates` workflow (`urob/pin-west`) opens a
   weekly PR on the fork that bumps them together; merge upstream rather than editing pins by hand,
   because the modules track ZMK `main` and can break against a mismatched one.
-- **Combo limits are generated.** `just build` first runs `_parse_combos`, which counts the keys in
-  `config/combos.dtsi` and rewrites `CONFIG_ZMK_COMBO_MAX_COMBOS_PER_KEY` and
-  `CONFIG_ZMK_COMBO_MAX_KEYS_PER_COMBO` in every `config/*.conf`. Don't tune those two lines by
-  hand. After adding or removing combos, run `just build cradio` locally and commit the updated
-  `config/cradio.conf`, since the GitHub Actions build is a separate pipeline.
+- **Combo limits are automatic.** ZMK `main` derives them from the devicetree;
+  `CONFIG_ZMK_COMBO_MAX_*` in `config/cradio.conf` are deprecated and only cause a build warning.
 - After keymap changes that affect the layout, regenerate the diagram with `just draw`. It parses
   `config/base.keymap` and renders `draw/base.svg` for the `ferris/sweep` layout using
   `draw/config.yaml`. `draw/keymap.png` (shown in the readme) is a static image and is not
@@ -74,13 +73,19 @@ config/
   combos.dtsi           combos
   leader.dtsi           leader-key sequences
   mouse.dtsi            mouse emulation tuning
-  cradio.conf           Kconfig settings (both halves)
+  cradio.conf           Kconfig settings (all parts)
+  cradio_dongle.conf    Kconfig settings for the dongle only
+  boards/shields/cradio/
+    Kconfig.shield      declares the cradio_dongle shield
+    Kconfig.defconfig   dongle = split central with 2 peripherals
+    cradio_dongle.overlay  mock kscan + the Ferris physical layout and matrix transform
 ```
 
-All files sit directly in `config/`. Do not put `.conf` files under `config/boards/shields/cradio/`:
-the cradio shields come from upstream ZMK, and settings placed there never reach the build (they
-are silently ignored, which is easy to miss). ZMK also lists the `config/boards` folder as
-deprecated.
+Settings go directly in `config/`. Do not put `.conf` files under `config/boards/shields/cradio/`:
+they never reach the build (they are silently ignored, which is easy to miss). That folder only
+holds the dongle's shield definition. ZMK marks `config/boards` as deprecated (a CMake warning)
+but still loads it; it can't become a Zephyr module here because `zephyr/` in the repo root is the
+Zephyr checkout of the local build environment.
 
 ### Keymap
 
@@ -112,27 +117,42 @@ the `ZMK_*` macros). If you remove the last feature that uses a module, drop its
 
 ### Settings (`config/cradio.conf`)
 
-ZMK strips `_left`/`_right` from the shield name when looking for config files, so for the cradio
-halves these files are picked up from `config/`:
+ZMK strips the suffix from the shield name when looking for config files, so these files are
+picked up from `config/`, the general one first:
 
-- `cradio.conf`: applies to **both** halves
+- `cradio.conf`: applies to **all** parts (dongle and both halves)
+- `cradio_dongle.conf`: dongle only, overrides `cradio.conf`
 - `cradio_left.conf` / `cradio_right.conf`: apply to one half only (create them if needed)
 
-The left half is the central by default, so you do not need to set any role options. Options that
-only matter on the central, such as `CONFIG_BT_MAX_CONN` and `CONFIG_BT_MAX_PAIRED`, are harmless
-on the right half. Those two limits include the right half's own connection, so they cap how many
-host devices can pair at the same time.
+Only the dongle uses `CONFIG_BT_MAX_CONN` / `CONFIG_BT_MAX_PAIRED`; they count the two halves too,
+so `5` in `cradio_dongle.conf` means 3 host profiles. The keymap is `cradio.keymap` for every part,
+but only the central (the dongle) actually evaluates it.
+
+### Dongle
+
+Follows ZMK's guide (docs/hardware-integration/dongle). The upstream cradio makes the left half
+the central; `build.yaml` turns both halves into peripherals with
+`cmake-args: -DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n`. The dongle overlay must keep
+the same physical layout and matrix transform (same node names) as upstream's `cradio.dtsi`,
+because the halves send key positions that the dongle resolves with them.
+
+Dongle-only settings in `cradio_dongle.conf`: no deep sleep (it lives on USB power), and the
+internal RC oscillator for the 32 kHz clock, because the board is a clone that may lack the LF
+crystal. To go back to the plain split, check out `myconfig` (or drop the dongle entry and the
+`cmake-args` from `build.yaml`), then settings-reset every part.
 
 ## Flashing
 
 1. Double-tap the reset button on the nice!nano. A USB drive appears.
 2. Drag the matching `.uf2` onto it. The board reboots by itself.
-3. Do this once per half: `cradio_left-nice_nano@2.0.0__zmk-zmk.uf2` on the left, `cradio_right-nice_nano@2.0.0__zmk-zmk.uf2`
-   on the right.
+3. Do this for every part: `cradio_dongle-…uf2` on the dongle, `cradio_left-…uf2` on the left half,
+   `cradio_right-…uf2` on the right half. (GitHub names end in `-nice_nano@2.0.0__zmk-zmk.uf2`,
+   local builds in `-nice_nano@2.0.0__zmk.uf2`.)
 
-If the halves stop pairing, or after changing roles or Bluetooth settings, flash
-`settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` to **both** halves first, then flash the real firmware again.
-Also remove the keyboard from the host's Bluetooth list before pairing it again.
+If the parts stop pairing, or after changing roles or Bluetooth settings, flash `settings_reset-…uf2`
+to **all three** parts first, then flash the real firmware again. Then power the dongle and both
+halves at the same time so they pair, and remove the keyboard from the host's Bluetooth list before
+pairing it again.
 
 ## Where to change what
 
@@ -145,6 +165,7 @@ Also remove the keyboard from the host's Bluetooth list before pairing it again.
 | Mouse layer behaviour and speed | `config/mouse.dtsi` (the layer itself is in `base.keymap`)                                    |
 | Bluetooth, sleep, mouse, USB    | `config/cradio.conf`                                                                          |
 | Settings for one half only      | `config/cradio_left.conf` or `config/cradio_right.conf`                                       |
+| Dongle settings / definition    | `config/cradio_dongle.conf`, `config/boards/shields/cradio/`                                  |
 | Build targets                   | `build.yaml`                                                                                  |
 | ZMK/module versions             | `config/west.yml`                                                                             |
 | Dev environment                 | `flake.nix`, `nix/` (test with `nix develop`)                                                 |
