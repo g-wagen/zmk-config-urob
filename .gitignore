@@ -1,8 +1,9 @@
 .build
 .direnv
 .west
+.idea
 modules
-firmware
+firmware*
 zephyr
 zmk
 draw/base.yaml

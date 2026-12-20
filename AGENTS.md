@@ -1,113 +1,155 @@
 # Customization guide
 
-Instructions for working on this ZMK config — written for coding agents, but equally usable by
-humans adapting this repo as a starting point for their own keymap. For background on the keymap
-and the build pipeline, see the [README](README.md).
+Instructions for working on this ZMK config. Written for coding agents, but equally usable by
+humans. For background on the keymap ideas (homerow mods, combos, smart layers) see the
+[readme](readme.md), which is urob's original text.
+
+## What this repo builds
+
+A single keyboard: a 34-key Ferris Sweep-style split (a "cradio") with one nice!nano per half.
+
+| Piece         | Value                                                                   |
+|---------------|-------------------------------------------------------------------------|
+| Board         | `nice_nano@2.0.0//zmk` (see `build.yaml`)                               |
+| Shields       | `cradio_left`, `cradio_right`, both provided by upstream ZMK            |
+| Keyboard name | `KeebMcKeebface` (`config/cradio.conf`)                                 |
+| Connection    | Bluetooth between the halves, Bluetooth or USB to the host              |
+| Roles         | Left half is the split central (talks to the host); right is peripheral |
+
+There is no dongle in this setup. Neither shield is defined in this repo, only configured: the
+hardware definitions come from ZMK, and everything under `config/` is the user config on top.
+
+This config tracks ZMK `main` (Zephyr 4.1, hardware model v2). The board target must be
+`nice_nano@2.0.0//zmk`. A bare `nice_nano` still builds, but it selects Zephyr's stock board instead
+of ZMK's variant, so the firmware has no USB and no Bluetooth: it flashes fine and then does nothing.
+The old `nice_nano_v2` name belongs to ZMK v0.2 and earlier. The GitHub build names the files
+`<shield>-nice_nano@2.0.0__zmk-zmk.uf2`.
 
 ## Ground rules
 
-- **Building needs no local setup.** Pushing to a fork builds every target in `build.yaml` through
-  GitHub Actions (`.github/workflows/build-nix.yml`, triggered by pushes and PRs touching
-  `config/**` or `build.yaml`); the firmware is downloaded from the Actions tab. A fresh fork has
-  Actions disabled — enable them once from the fork's Actions tab.
-- **Building locally** requires the nix-based dev environment (nix + direnv, see the
-  [README](README.md#local-build-environment)) plus a one-time `just init`, which turns the
-  repository into a west workspace by pulling in ZMK, Zephyr and the modules. Then verify keymap
-  changes with `just build <target>` (`just list` shows valid targets, `just build all` builds
-  everything); compiled firmware lands in `firmware/`. If `just` or `west` are missing, the
-  environment isn't active — run commands through `nix develop --command <cmd>` or activate with
-  `direnv allow`.
-- `config/west.yml` is maintained by [pin-west](https://github.com/urob/pin-west): never hand-edit
-  pinned revisions, run `pin-west bump` instead. Adding or removing a module is fine — edit the
-  entry itself and re-run `pin-west pin` to (re)pin.
-- `dts-format` (packaged in the dev environment) formats devicetree files. It does not reformat
-  C-preprocessor macros, so on the keymaps it is close to a no-op — the hand-aligned grids inside
-  `ZMK_LAYER` are safe and need no guarding. It earns its keep on plain devicetree, i.e. when
-  developing modules or board definitions. Without arguments it recurses over the working
-  directory; pass files explicitly to narrow it.
-- After keymap changes that affect the layout, regenerate the diagrams with `just draw` (renders
-  `draw/base.svg` and `draw/overview.svg` from the 34-key base keymap).
+- **Building needs no local setup.** Pushing to a fork builds every target in `build.yaml`
+  through GitHub Actions. `.github/workflows/build-nix.yml` runs on pushes touching `config/**` or
+  `build.yaml` and can be started by hand; download the firmware from the Actions tab. A fresh fork
+  has Actions disabled, so enable them once from the fork's Actions tab. `build.yml` is the stock
+  ZMK workflow and only runs when started manually.
+- **Building locally** needs the nix-based dev environment (nix + direnv, see the readme's
+  "Local build environment" section) and a one-time `just init`, which turns the repository into a
+  west workspace by pulling in ZMK, Zephyr and the modules. Then:
+    - `just list` shows valid targets
+    - `just build cradio` builds both halves (any substring of board/shield matches)
+    - `just build all` builds everything, including `settings_reset`
+    - firmware lands in `firmware/` as `<shield>-<board>.uf2`, e.g. `cradio_left-nice_nano@2.0.0__zmk.uf2` (no trailing `-zmk` locally)
+
+  If `just` or `west` are missing the environment isn't active: run commands through
+  `nix develop --command <cmd>` or activate it with `direnv allow`.
+- **Module versions are pinned in `config/west.yml`.** ZMK, Zephyr and urob's modules are pinned
+  to commit hashes on their `main` branches. The `West updates` workflow (`urob/pin-west`) opens a
+  weekly PR on the fork that bumps them together; merge upstream rather than editing pins by hand,
+  because the modules track ZMK `main` and can break against a mismatched one.
+- **Combo limits are generated.** `just build` first runs `_parse_combos`, which counts the keys in
+  `config/combos.dtsi` and rewrites `CONFIG_ZMK_COMBO_MAX_COMBOS_PER_KEY` and
+  `CONFIG_ZMK_COMBO_MAX_KEYS_PER_COMBO` in every `config/*.conf`. Don't tune those two lines by
+  hand. After adding or removing combos, run `just build cradio` locally and commit the updated
+  `config/cradio.conf`, since the GitHub Actions build is a separate pipeline.
+- After keymap changes that affect the layout, regenerate the diagram with `just draw`. It parses
+  `config/base.keymap` and renders `draw/base.svg` for the `ferris/sweep` layout using
+  `draw/config.yaml`. `draw/keymap.png` (shown in the readme) is a static image and is not
+  regenerated by this.
 - `just test` is a snapshot-test harness for developing the ZMK **modules** checked out under
-  `modules/zmk/`. It does not test this repo's keymap; the keymap is validated by building.
+  `modules/zmk/`. It does not test this keymap; the keymap is validated by building.
 
-## How the multi-board layout works
+## How the config is structured
 
-`config/base.keymap` defines all layers exactly once, for 34 keys, using the standardized key labels
-from [zmk-helpers](https://github.com/urob/zmk-helpers): `LT0`–`LT4`, `LM0`–`LM4`, `LB0`–`LB4` and
-`LH0`–`LH2` for the left top/middle/bottom rows and thumbs, mirrored with `R` on the right (`0` is
-innermost). HRM trigger positions, combos (`config/combos.dtsi`), the leader key and the mouse layer
-are all written against these labels — so they adapt to any board automatically.
+```
+build.yaml              build targets (board + shield)
+config/
+  west.yml              ZMK, Zephyr and module versions
+  cradio.keymap         entry point: key labels + wireless flag, then includes base.keymap
+  base.keymap           all layers, homerow mods, behaviors
+  combos.dtsi           combos
+  leader.dtsi           leader-key sequences
+  mouse.dtsi            mouse emulation tuning
+  cradio.conf           Kconfig settings (both halves)
+```
 
-`base.keymap` intentionally includes **no** key-labels header itself. Each board has a small entry
-keymap that must, in this order:
+All files sit directly in `config/`. Do not put `.conf` files under `config/boards/shields/cradio/`:
+the cradio shields come from upstream ZMK, and settings placed there never reach the build (they
+are silently ignored, which is easy to miss). ZMK also lists the `config/boards` folder as
+deprecated.
 
-1. optionally `#define CONFIG_WIRELESS` (enables the Bluetooth keys on the Sys layer),
-2. define a `ZMK_BASE_LAYER(name, LT, RT, LM, RM, LB, RB, LH, RH)` macro that places the eight
-   34-key blocks onto the board's full physical grid, filling leftover keys with `&none` or extra
-   bindings,
-3. include the matching key-labels header from zmk-helpers,
-4. `#include "base.keymap"`.
+### Keymap
 
-`config/corneish_zen.keymap` is a minimal reference example; `config/planck_rev6.keymap` shows a
-non-split, wired board; `config/glove80.keymap` shows a much larger board.
+`config/cradio.keymap` does three things, in this order:
 
-## Adding a new board
+1. includes `zmk-helpers/key-labels/34.h`, which names every key position,
+2. defines `CONFIG_WIRELESS`, which enables the Bluetooth keys on the Sys layer,
+3. includes `base.keymap`.
 
-1. **Decide on the structure first.** The modular layout above only pays off across several
-   boards. If the new board is the only one you build for, consider dropping the indirection:
-   widen `base.keymap` to the board's full key count (turn the `ZMK_BASE_LAYER` calls into plain
-   `ZMK_LAYER` calls spanning every physical key), add the key-labels `#include` at its top, and
-   rename it to `<board>.keymap` so it becomes the entry point. Combos, HRM trigger positions and
-   the mouse layer keep working as long as the key labels do. (For a true 34-key board, no adapter
-   is needed either way — `base.keymap` has a pass-through fallback.) The steps below assume the
-   modular layout.
+`base.keymap` defines all layers once, using the standardized key labels from
+[zmk-helpers](https://github.com/urob/zmk-helpers): `LT0`-`LT4`, `LM0`-`LM4`, `LB0`-`LB4` for the
+left top/middle/bottom rows and `LH0`, `LH1` for the left thumbs, mirrored with `R` on the right
+(`0` is the innermost key). On 34 keys `LH2` and `RH2` do not exist, so `THUMBS` resolves to
+`LH1 LH0 RH0 RH1`. Homerow-mod trigger positions, combos, the leader key and the mouse layer are
+all written against these labels, so keep using labels rather than raw key numbers.
 
-2. **Identify the ZMK board/shield names** for the hardware (e.g. `nice_nano_v2` +
-   `corne_left`/`corne_right`), from the ZMK docs or the board's vendor config.
+Layers are `DEF` (0), `NAV` (1), `FN` (2), `NUM` (3), `SYS` (4) and `MOUSE` (5). `FN` + `NUM`
+together activate `SYS` through a conditional layer.
 
-3. **Check for an existing key-position header** in
-   `modules/zmk/helpers/include/zmk-helpers/key-labels/` (after `just init`; the same list is in
-   the [zmk-helpers repo](https://github.com/urob/zmk-helpers/tree/main/include/zmk-helpers/key-labels)).
-   Many layouts already have one, either by name (`glove80.h`, `sofle.h`, …) or by shape (`36.h`,
-   `42.h`, `4x12_wide.h`, …).
+Each layer is written with `ZMK_BASE_LAYER(name, LT, RT, LM, RM, LB, RB, LH, RH)`. `base.keymap`
+provides a pass-through default (`ZMK_LAYER(name, LT RT LM RM LB RB LH RH)`), which is exactly right
+for 34 keys, so `cradio.keymap` does not define its own. A board with more keys would define the
+macro in its own entry keymap, before including `base.keymap`.
 
-   If none matches, write the key-position defines yourself — either at the top of the new entry
-   keymap or, better, as a new header contributed to zmk-helpers — following the naming and
-   mirroring conventions documented in
-   [key_labels.md](https://github.com/urob/zmk-helpers/blob/main/docs/key_labels.md#standardization).
+Modules used by the keymap: `auto-layer` (`num_word`), `tri-state` (`smart_mouse` and the Alt+Tab
+swapper), `adaptive-key` (magic thumb), `leader-key` (`leader.dtsi`) and `helpers` (key labels and
+the `ZMK_*` macros). If you remove the last feature that uses a module, drop its entry from
+`config/west.yml` too.
 
-4. **Create `config/<board>.keymap`** following the four-step structure above. Start from
-   `corneish_zen.keymap` for wireless splits or `planck_rev6.keymap` for wired boards. When
-   mapping the blocks in `ZMK_BASE_LAYER`, keep the 34 base positions in their standard relative
-   locations and spend spare physical keys on duplicates or extras (the existing adapters use
-   `&kp LGUI` and `&smart_mouse`).
+### Settings (`config/cradio.conf`)
 
-5. **Create `config/<board>.conf`**, copying from an existing one: wireless boards want the sleep
-   and Bluetooth settings from `corneish_zen.conf`; all boards want `CONFIG_ZMK_POINTING=y` for
-   the mouse layer.
+ZMK strips `_left`/`_right` from the shield name when looking for config files, so for the cradio
+halves these files are picked up from `config/`:
 
-6. **Register the build target** in `build.yaml` under `include:`, as `board:` (plus `shield:` for
-   shield-based hardware). Board revisions use ZMK's `name@rev//zmk` syntax — see the existing
-   entries.
+- `cradio.conf`: applies to **both** halves
+- `cradio_left.conf` / `cradio_right.conf`: apply to one half only (create them if needed)
 
-7. **Build and check**: `just build <name>` (any substring of the board/shield matches), then
-   confirm the artifact appears in `firmware/`.
+The left half is the central by default, so you do not need to set any role options. Options that
+only matter on the central, such as `CONFIG_BT_MAX_CONN` and `CONFIG_BT_MAX_PAIRED`, are harmless
+on the right half. Those two limits include the right half's own connection, so they cap how many
+host devices can pair at the same time.
+
+## Flashing
+
+1. Double-tap the reset button on the nice!nano. A USB drive appears.
+2. Drag the matching `.uf2` onto it. The board reboots by itself.
+3. Do this once per half: `cradio_left-nice_nano@2.0.0__zmk-zmk.uf2` on the left, `cradio_right-nice_nano@2.0.0__zmk-zmk.uf2`
+   on the right.
+
+If the halves stop pairing, or after changing roles or Bluetooth settings, flash
+`settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` to **both** halves first, then flash the real firmware again.
+Also remove the keyboard from the host's Bluetooth list before pairing it again.
 
 ## Where to change what
 
-| Change                            | File                                                              |
-| --------------------------------- | ----------------------------------------------------------------- |
-| Layers, HRMs, thumb keys          | `config/base.keymap`                                              |
-| HRM timing                        | `config/base.keymap` (`tapping-term-ms`, `require-prior-idle-ms`; see README troubleshooting) |
-| Combos                            | `config/combos.dtsi` (position diagram at the top)                |
-| Leader sequences                  | `config/leader.dtsi`                                              |
-| Mouse layer                       | `config/mouse.dtsi`                                               |
-| Per-board keys, physical mapping  | `config/<board>.keymap`                                           |
-| Board settings (BT, sleep, mouse) | `config/<board>.conf`                                             |
-| Build targets                     | `build.yaml`                                                      |
-| ZMK/module versions               | `config/west.yml` (via `pin-west bump` only)                      |
-| Dev environment                   | `flake.nix`, `nix/` (test with `nix develop`)                     |
+| Change                          | File                                                                                          |
+|---------------------------------|-----------------------------------------------------------------------------------------------|
+| Layers, HRMs, thumb keys        | `config/base.keymap`                                                                          |
+| HRM timing                      | `config/base.keymap` (`tapping-term-ms`, `require-prior-idle-ms`; see readme troubleshooting) |
+| Combos                          | `config/combos.dtsi` (position diagram at the top)                                            |
+| Leader sequences                | `config/leader.dtsi`                                                                          |
+| Mouse layer behaviour and speed | `config/mouse.dtsi` (the layer itself is in `base.keymap`)                                    |
+| Bluetooth, sleep, mouse, USB    | `config/cradio.conf`                                                                          |
+| Settings for one half only      | `config/cradio_left.conf` or `config/cradio_right.conf`                                       |
+| Build targets                   | `build.yaml`                                                                                  |
+| ZMK/module versions             | `config/west.yml`                                                                             |
+| Dev environment                 | `flake.nix`, `nix/` (test with `nix develop`)                                                 |
 
-Removing a feature: delete its `#include` from `base.keymap` (and its bindings/combo references),
-and if it was the only consumer of a module, drop the module's entry from `config/west.yml`. The
-modules used per feature are commented at the top of `base.keymap`.
+Removing a feature: delete its `#include` from `base.keymap` (and its bindings and combo
+references).
+
+## Changing hardware
+
+If you later add another board, the cheapest path is a new entry keymap `config/<board>.keymap`
+that defines `ZMK_BASE_LAYER` for the new physical layout, includes the matching key-labels header
+from zmk-helpers, and then includes `base.keymap`; add a `config/<board>.conf` and a `build.yaml`
+entry. Combos, homerow-mod positions and the mouse layer keep working as long as the key labels do.
