@@ -12,12 +12,16 @@
 #     shield: reviung41
 #
 ---
+# Dongle setup: the dongle is the split central, both halves are peripherals.
+# To go back to the plain split, drop the dongle entry and the cmake-args.
 include:
   - board: nice_nano@2.0.0//zmk
+    shield: cradio_dongle
+  - board: nice_nano@2.0.0//zmk
     shield: cradio_left
+    cmake-args: -DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n
   - board: nice_nano@2.0.0//zmk
     shield: cradio_right
+    cmake-args: -DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n
   - board: nice_nano@2.0.0//zmk
     shield: settings_reset
-
-
